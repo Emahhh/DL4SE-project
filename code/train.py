@@ -1,22 +1,22 @@
 """
-Main training entry point.
+Training script for NEU Surface Defect Classification.
 
-This is the clean, minimal script that users interact with.
-All complexity is abstracted into modular components.
+Downloads dataset using kagglehub and trains ConvNext-Tiny + CBAM model.
 
 Usage:
     python code/train.py
-    python code/train.py model.name=convnext_tiny_cbam loss.type=focal_loss
-    python code/train.py data.batch_size=8 training.num_epochs=50
+    python code/train.py model.name=convnext_tiny_cbam data.batch_size=32
 """
 
 import os
 import sys
 import logging
 from pathlib import Path
+import shutil
 
 import torch
 import numpy as np
+import kagglehub
 from hydra import compose, initialize_config_dir
 from omegaconf import DictConfig, OmegaConf
 
@@ -26,8 +26,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from core.models.registry import get_registry as get_model_registry
 from core.losses.registry import get_registry as get_loss_registry
 from core.augmentation import get_augmentation_pipeline
-from core.data import SeverstalFullImageDataset, StratifiedSplitter, create_dataloaders
-from core.training import Trainer
+from core.data import NEUDataset, create_dataloaders
+from core.training.categorical_trainer import CategoricalTrainer
 import torch.optim as optim
 
 # Setup logging
@@ -59,78 +59,128 @@ def setup_device() -> torch.device:
     return device
 
 
-def load_data(cfg: DictConfig, device: torch.device) -> tuple:
+def download_neu_dataset(dataset_id: str, project_root: Path) -> Path:
     """
-    Load and prepare data.
+    Download NEU dataset using kagglehub.
+    
+    Args:
+        dataset_id: Kaggle dataset ID
+        project_root: Project root directory
+    
+    Returns:
+        Path to downloaded dataset
+    """
+    logger.info(f"\n{'='*60}")
+    logger.info(f"Downloading NEU dataset from Kaggle...")
+    logger.info(f"{'='*60}")
+    
+    try:
+        # Download dataset
+        download_path = kagglehub.dataset_download(dataset_id)
+        logger.info(f"Dataset downloaded to: {download_path}")
+        
+        # Create organized structure in project
+        neu_data_dir = project_root / "data" / "neu"
+        neu_data_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Find the NEU-DET directory
+        download_path_obj = Path(download_path)
+        neu_det_path = None
+        
+        # Search for NEU-DET directory
+        for item in download_path_obj.rglob("NEU-DET"):
+            if item.is_dir():
+                neu_det_path = item
+                break
+        
+        if neu_det_path is None:
+            # Try alternative: look for train/validation directories
+            for item in download_path_obj.rglob("train"):
+                if item.is_dir() and (item.parent / "validation").exists():
+                    neu_det_path = item.parent.parent
+                    break
+        
+        if neu_det_path is None:
+            logger.warning("NEU-DET directory not found, using download path directly")
+            neu_det_path = download_path_obj
+        
+        logger.info(f"NEU-DET path: {neu_det_path}")
+        
+        return neu_det_path
+        
+    except Exception as e:
+        logger.error(f"Error downloading dataset: {e}")
+        raise
+
+
+def organize_dataset(source_path: Path, target_path: Path) -> tuple:
+    """
+    Organize NEU dataset into train/val directories.
+    
+    Args:
+        source_path: Path to downloaded dataset
+        target_path: Target directory for organized dataset
+    
+    Returns:
+        Tuple of (train_dir, val_dir)
+    """
+    logger.info(f"\n{'='*60}")
+    logger.info(f"Organizing dataset...")
+    logger.info(f"{'='*60}")
+    
+    # Check if NEU-DET structure exists
+    neu_det_train = source_path / "NEU-DET" / "train" / "images"
+    neu_det_val = source_path / "NEU-DET" / "validation" / "images"
+    
+    if neu_det_train.exists() and neu_det_val.exists():
+        logger.info("Found pre-split NEU-DET dataset")
+        return neu_det_train, neu_det_val
+    
+    # Alternative structure: train/images and validation/images
+    alt_train = source_path / "train" / "images"
+    alt_val = source_path / "validation" / "images"
+    
+    if alt_train.exists() and alt_val.exists():
+        logger.info("Found alternative structure")
+        return alt_train, alt_val
+    
+    # If neither exists, look for any images directory
+    logger.warning("Standard structure not found, searching for images...")
+    
+    # Search for any directory containing class subdirectories
+    for item in source_path.rglob("images"):
+        if item.is_dir():
+            # Check if it has class subdirectories
+            subdirs = [d for d in item.iterdir() if d.is_dir()]
+            if len(subdirs) >= 6:  # Should have 6 classes
+                logger.info(f"Found images directory with {len(subdirs)} classes: {item}")
+                # Assume this is the full dataset, we'll split it manually
+                return item, None
+    
+    raise RuntimeError(f"Could not find NEU dataset structure in {source_path}")
+
+
+def load_data(cfg: DictConfig, device: torch.device, dataset_path: Path) -> tuple:
+    """
+    Load and prepare NEU dataset.
     
     Args:
         cfg: Configuration
         device: Compute device
+        dataset_path: Path to NEU dataset
     
     Returns:
         Tuple of (train_loader, val_loader, test_loader)
     """
+    logger.info(f"\n{'='*60}")
+    logger.info(f"Loading Data")
+    logger.info(f"{'='*60}")
     
-    logger.info("\n" + "="*60)
-    logger.info("Loading Data")
-    logger.info("="*60)
+    # Organize dataset
+    train_dir, val_dir = organize_dataset(dataset_path, Path(cfg.data.img_dir).parent)
     
-    # Get image and annotation directories
-    project_root = Path(__file__).parent.parent
-    img_dir = project_root / cfg.data.img_dir
-    ann_dir = project_root / cfg.data.ann_dir
-    
-    logger.info(f"Image directory: {img_dir}")
-    logger.info(f"Annotation directory: {ann_dir}")
-    
-    # Get list of image files
-    all_image_files = sorted([
-        f for f in os.listdir(img_dir)
-        if f.lower().endswith(('.jpg', '.jpeg', '.png'))
-    ])
-    
-    logger.info(f"Found {len(all_image_files)} images")
-    
-    # Get all labels
-    dataset_full = SeverstalFullImageDataset(
-        img_dir=str(img_dir),
-        ann_dir=str(ann_dir),
-        image_names=all_image_files,
-        transform=None,
-        num_classes=cfg.data.num_classes
-    )
-    
-    # Extract labels
-    all_labels = np.array([
-        sample["label"] for sample in dataset_full.samples
-    ])
-    all_image_names = np.array([
-        sample["image_name"] for sample in dataset_full.samples
-    ])
-    
-    logger.info(f"Label matrix shape: {all_labels.shape}")
-    
-    # Stratified split
-    split_strategy = cfg.data.split_strategy
-    if split_strategy == "stratified_70_15_15":
-        split_ratios = (0.7, 0.15, 0.15)
-    elif split_strategy == "stratified_80_10_10":
-        split_ratios = (0.8, 0.1, 0.1)
-    else:
-        raise ValueError(f"Unknown split strategy: {split_strategy}")
-    
-    logger.info(f"Using split strategy: {split_strategy} {split_ratios}")
-    
-    splitter = StratifiedSplitter(random_state=cfg.experiment.seed)
-    train_idx, val_idx, test_idx = splitter.split(
-        all_labels,
-        split_ratios=split_ratios
-    )
-    
-    # Create subsets
-    train_image_names = all_image_names[train_idx].tolist()
-    val_image_names = all_image_names[val_idx].tolist()
-    test_image_names = all_image_names[test_idx].tolist()
+    logger.info(f"Train directory: {train_dir}")
+    logger.info(f"Val directory: {val_dir}")
     
     # Setup augmentations
     transform = get_augmentation_pipeline(
@@ -139,29 +189,22 @@ def load_data(cfg: DictConfig, device: torch.device) -> tuple:
     )
     
     # Create datasets
-    train_dataset = SeverstalFullImageDataset(
-        img_dir=str(img_dir),
-        ann_dir=str(ann_dir),
-        image_names=train_image_names,
+    train_dataset = NEUDataset(
+        root_dir=str(train_dir),
+        class_names=cfg.data.class_names,
         transform=transform,
-        num_classes=cfg.data.num_classes
+        grayscale=True
     )
     
-    val_dataset = SeverstalFullImageDataset(
-        img_dir=str(img_dir),
-        ann_dir=str(ann_dir),
-        image_names=val_image_names,
+    val_dataset = NEUDataset(
+        root_dir=str(val_dir),
+        class_names=cfg.data.class_names,
         transform=transform,
-        num_classes=cfg.data.num_classes
+        grayscale=True
     )
     
-    test_dataset = SeverstalFullImageDataset(
-        img_dir=str(img_dir),
-        ann_dir=str(ann_dir),
-        image_names=test_image_names,
-        transform=transform,
-        num_classes=cfg.data.num_classes
-    )
+    # Use validation set as test set for NEU (or can split further if needed)
+    test_dataset = val_dataset
     
     logger.info(f"Train set: {len(train_dataset)} samples")
     logger.info(f"Val set: {len(val_dataset)} samples")
@@ -182,10 +225,9 @@ def load_data(cfg: DictConfig, device: torch.device) -> tuple:
 
 def build_model(cfg: DictConfig, device: torch.device) -> torch.nn.Module:
     """Build model from configuration."""
-    
-    logger.info("\n" + "="*60)
-    logger.info("Building Model")
-    logger.info("="*60)
+    logger.info(f"\n{'='*60}")
+    logger.info(f"Building Model")
+    logger.info(f"{'='*60}")
     
     model_registry = get_model_registry()
     
@@ -199,15 +241,6 @@ def build_model(cfg: DictConfig, device: torch.device) -> torch.nn.Module:
         cbam_stages=cfg.model.cbam_stages
     )
     
-    # Freeze backbone if requested
-    if cfg.training.freeze_backbone:
-        logger.info("Freezing backbone weights")
-        model.freeze_backbone(freeze=True)
-    
-    if cfg.training.freeze_early_stages is not None:
-        logger.info(f"Freezing first {cfg.training.freeze_early_stages} stages")
-        model.freeze_early_stages(num_stages=cfg.training.freeze_early_stages)
-    
     # Count parameters
     total_params = sum(p.numel() for p in model.parameters())
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -219,35 +252,20 @@ def build_model(cfg: DictConfig, device: torch.device) -> torch.nn.Module:
 
 def build_loss(cfg: DictConfig) -> torch.nn.Module:
     """Build loss function from configuration."""
-    
-    logger.info("\n" + "="*60)
-    logger.info("Building Loss Function")
-    logger.info("="*60)
+    logger.info(f"\n{'='*60}")
+    logger.info(f"Building Loss Function")
+    logger.info(f"{'='*60}")
     
     loss_registry = get_loss_registry()
     
     logger.info(f"Loss: {cfg.loss.type}")
     logger.info(f"Available losses: {list(loss_registry.list_losses().keys())}")
     
-    # Convert alpha from OmegaConf to native Python type
-    alpha = cfg.loss.alpha
-    if isinstance(alpha, (list, tuple)) or OmegaConf.is_list(alpha):
-        alpha = list(alpha)  # Convert OmegaConf ListConfig to Python list
-        logger.info(f"Converted alpha from config: {alpha}")
-    
     # Build loss parameters
     loss_params = {
         "num_classes": cfg.data.num_classes,
-        "alpha": alpha,  # Now properly converted
-        "gamma": cfg.loss.gamma,
         "reduction": cfg.loss.reduction
     }
-    
-    # Add optional Class-Balanced Loss parameters
-    if hasattr(cfg.loss, 'use_effective_num'):
-        loss_params['use_effective_num'] = cfg.loss.use_effective_num
-    if hasattr(cfg.loss, 'beta'):
-        loss_params['beta'] = cfg.loss.beta
     
     loss_fn = loss_registry.get(cfg.loss.type, **loss_params)
     
@@ -258,10 +276,9 @@ def build_loss(cfg: DictConfig) -> torch.nn.Module:
 
 def build_optimizer(cfg: DictConfig, model: torch.nn.Module) -> torch.optim.Optimizer:
     """Build optimizer from configuration."""
-    
-    logger.info("\n" + "="*60)
-    logger.info("Building Optimizer")
-    logger.info("="*60)
+    logger.info(f"\n{'='*60}")
+    logger.info(f"Building Optimizer")
+    logger.info(f"{'='*60}")
     
     if cfg.optimizer.type.lower() == "adamw":
         optimizer = optim.AdamW(
@@ -295,10 +312,9 @@ def build_optimizer(cfg: DictConfig, model: torch.nn.Module) -> torch.optim.Opti
 
 def main(cfg: DictConfig) -> None:
     """Main training pipeline."""
-    
-    logger.info("\n" + "="*70)
-    logger.info("SEVERSTAL DEFECT CLASSIFICATION - TRAINING PIPELINE")
-    logger.info("="*70)
+    logger.info(f"\n{'='*70}")
+    logger.info(f"NEU SURFACE DEFECT CLASSIFICATION - TRAINING PIPELINE")
+    logger.info(f"{'='*70}")
     
     # Print configuration
     logger.info("\nConfiguration:")
@@ -310,8 +326,12 @@ def main(cfg: DictConfig) -> None:
     # Setup device
     device = setup_device()
     
+    # Download dataset
+    project_root = Path(__file__).parent.parent
+    dataset_path = download_neu_dataset(cfg.data.dataset_id, project_root)
+    
     # Load data
-    train_loader, val_loader, test_loader = load_data(cfg, device)
+    train_loader, val_loader, test_loader = load_data(cfg, device, dataset_path)
     
     # Build model
     model = build_model(cfg, device)
@@ -323,28 +343,27 @@ def main(cfg: DictConfig) -> None:
     optimizer = build_optimizer(cfg, model)
     
     # Create trainer
-    logger.info("\n" + "="*60)
-    logger.info("Initializing Trainer")
-    logger.info("="*60)
+    logger.info(f"\n{'='*60}")
+    logger.info(f"Initializing Trainer")
+    logger.info(f"{'='*60}")
     
-    project_root = Path(__file__).parent.parent
     experiment_dir = project_root / cfg.experiment.save_dir
     
     # Convert OmegaConf to dict for JSON serialization
     config_dict = OmegaConf.to_container(cfg, resolve=True)
     
-    trainer = Trainer(
+    trainer = CategoricalTrainer(
         model=model,
         loss_fn=loss_fn,
         train_loader=train_loader,
         val_loader=val_loader,
         test_loader=test_loader,
         optimizer=optimizer,
-        scheduler=None,  # Will be created in train()
+        scheduler=None,
         device=device,
         experiment_dir=str(experiment_dir),
         class_names=cfg.data.class_names,
-        config=config_dict  # Pass config for saving
+        config=config_dict
     )
     
     # Train
@@ -352,14 +371,16 @@ def main(cfg: DictConfig) -> None:
         num_epochs=cfg.training.num_epochs,
         early_stopping_patience=cfg.training.early_stopping_patience,
         warmup_epochs=cfg.training.warmup_epochs,
-        log_interval=cfg.training.log_interval,
-        threshold=cfg.training.threshold
+        log_interval=cfg.training.log_interval
     )
     
-    logger.info("\n" + "="*70)
-    logger.info("TRAINING COMPLETED SUCCESSFULLY")
-    logger.info("="*70)
+    logger.info(f"\n{'='*70}")
+    logger.info(f"TRAINING COMPLETED SUCCESSFULLY")
+    logger.info(f"{'='*70}")
     logger.info(f"Experiment directory: {trainer.experiment_dir}")
+    logger.info(f"Best F1 (macro): {results['best_val_metrics']['f1_macro']:.4f}")
+    logger.info(f"Test F1 (macro): {results['test_metrics']['f1_macro']:.4f}")
+    logger.info(f"Test Accuracy: {results['test_metrics']['accuracy']:.4f}")
 
 
 if __name__ == "__main__":

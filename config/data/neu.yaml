@@ -1,0 +1,42 @@
+# Data configuration for NEU Surface Defect Dataset
+neu:
+  # Data paths (will be populated by kagglehub download)
+  dataset_id: "kaustubhdikshit/neu-surface-defect-database"
+  img_dir: "data/neu/images"  # Will be organized after download
+  
+  # Dataset split ratios (training data already split in dataset)
+  train_ratio: 0.8  # 240 images per class for training
+  val_ratio: 0.2    # 60 images per class for validation
+  
+  # Class information - 6 defect types (single-label classification)
+  num_classes: 6
+  class_names: ["crazing", "inclusion", "patches", "pitted_surface", "rolled_in_scale", "scratches"]
+  # Short names: Cr, In, Pa, PS, RS, Sc
+  
+  # Image properties
+  image_size: [200, 200]  # Standard size for NEU dataset
+  grayscale: true  # NEU images are grayscale
+
+# Data augmentation - simplified for NEU
+augmentation:
+  standard:
+    enabled: true
+    horizontal_flip: 0.5
+    vertical_flip: 0.3
+    rotation_degrees: 10
+    brightness: 0.15
+    contrast: 0.15
+
+# Data loading
+dataloader:
+  batch_size: 16
+  num_workers: 4
+  pin_memory: true
+  drop_last: false
+
+# Image preprocessing
+preprocessing:
+  resize: [200, 200]  # Standard size for NEU dataset
+  normalize:
+    mean: [0.485, 0.456, 0.406]  # ImageNet stats (converted to 3-channel)
+    std: [0.229, 0.224, 0.225]

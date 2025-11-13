@@ -44,3 +44,6 @@ flake8>=6.0.0
 
 # Data format handling
 jsonlines>=3.1.0
+
+# Dataset downloading
+kagglehub>=0.1.0

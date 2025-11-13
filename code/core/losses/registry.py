@@ -104,19 +104,12 @@ def get_registry() -> LossRegistry:
 
 def _register_default_losses() -> None:
     """Register default loss functions."""
-    from .focal_loss import FocalLoss
-    from .bce_loss import BCEWithLogitsLossWrapper
+    from .categorical_loss import CategoricalCrossEntropyLoss
     
     registry = _default_registry
     
     registry.register(
-        "focal_loss",
-        FocalLoss,
-        description="Focal Loss for imbalanced classification"
-    )
-    
-    registry.register(
-        "bce_with_logits",
-        BCEWithLogitsLossWrapper,
-        description="Binary Cross-Entropy with Logits"
+        "categorical_crossentropy",
+        CategoricalCrossEntropyLoss,
+        description="Categorical Cross-Entropy for single-label classification"
     )

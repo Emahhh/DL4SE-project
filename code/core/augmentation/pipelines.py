@@ -71,6 +71,14 @@ class AugmentationPipeline:
                 )
                 logger.debug(f"Added: RandomVerticalFlip(p={prob})")
             
+            elif aug_name == "rotation_degrees" and aug_config:
+                # Support rotation_degrees as a direct parameter
+                degrees = aug_config if isinstance(aug_config, (int, float)) else 10
+                self.transform_list.append(
+                    transforms.RandomRotation(degrees=degrees)
+                )
+                logger.debug(f"Added: RandomRotation(degrees={degrees})")
+            
             elif aug_name == "rotation" and aug_config:
                 if isinstance(aug_config, dict):
                     degrees = aug_config.get("degrees", 15)
@@ -83,6 +91,22 @@ class AugmentationPipeline:
                     transforms.RandomRotation(degrees=degrees)
                 )
                 logger.debug(f"Added: RandomRotation(degrees={degrees})")
+            
+            elif aug_name == "brightness" and aug_config:
+                # Support brightness as a direct parameter
+                brightness = aug_config if isinstance(aug_config, (int, float)) else 0.15
+                self.transform_list.append(
+                    transforms.ColorJitter(brightness=brightness)
+                )
+                logger.debug(f"Added: ColorJitter(brightness={brightness})")
+            
+            elif aug_name == "contrast" and aug_config:
+                # Support contrast as a direct parameter
+                contrast = aug_config if isinstance(aug_config, (int, float)) else 0.15
+                self.transform_list.append(
+                    transforms.ColorJitter(contrast=contrast)
+                )
+                logger.debug(f"Added: ColorJitter(contrast={contrast})")
             
             elif aug_name == "brightness_contrast" and aug_config:
                 if isinstance(aug_config, dict):

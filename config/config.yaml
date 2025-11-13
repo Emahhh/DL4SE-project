@@ -1,12 +1,12 @@
-# Main configuration file for Severstal Steel Defect Classification
+# Main configuration file for NEU Surface Defect Classification
 defaults:
-  - data: severstal
+  - data: neu
   - model: densenet121
   - train: default
   - _self_
 
 # Global project settings
-project_name: "severstal_steel_defect_classification"
+project_name: "neu_surface_defect_classification"
 seed: 42
 
 # Paths

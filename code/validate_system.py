@@ -1,253 +1,224 @@
 """
-Quick validation script to verify all components are working.
+System validation script for NEU Surface Defect Classification.
 
-Run this to check that the system is set up correctly before training.
+Checks that all dependencies are installed and system is ready for training.
 """
 
 import sys
 from pathlib import Path
-import logging
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-# Add code to path
+# Add code directory to path
 sys.path.insert(0, str(Path(__file__).parent))
 
 
-def test_imports():
-    """Test that all imports work."""
-    logger.info("Testing imports...")
+def check_imports():
+    """Check that all required packages can be imported."""
+    print("\n" + "="*60)
+    print("Checking Python Package Imports...")
+    print("="*60)
     
-    try:
-        from core.models.attention.cbam import CBAM, ChannelAttention, SpatialAttention
-        logger.info("✓ CBAM modules imported")
-    except Exception as e:
-        logger.error(f"✗ Failed to import CBAM: {e}")
+    packages = {
+        "torch": "PyTorch",
+        "torchvision": "TorchVision",
+        "numpy": "NumPy",
+        "PIL": "Pillow",
+        "sklearn": "scikit-learn",
+        "kagglehub": "KaggleHub",
+        "hydra": "Hydra",
+        "omegaconf": "OmegaConf",
+    }
+    
+    failed = []
+    
+    for package, name in packages.items():
+        try:
+            __import__(package)
+            print(f"✓ {name}")
+        except ImportError as e:
+            print(f"✗ {name} - {e}")
+            failed.append(name)
+    
+    if failed:
+        print(f"\n⚠️  Missing packages: {', '.join(failed)}")
+        print("Install with: pip install -r requirements.txt")
         return False
-    
-    try:
-        from core.models.backbones import ConvNextTinyCBAM
-        logger.info("✓ ConvNextTinyCBAM imported")
-    except Exception as e:
-        logger.error(f"✗ Failed to import ConvNextTinyCBAM: {e}")
-        return False
-    
-    try:
-        from core.models.registry import get_registry as get_model_registry
-        logger.info("✓ Model registry imported")
-    except Exception as e:
-        logger.error(f"✗ Failed to import model registry: {e}")
-        return False
-    
-    try:
-        from core.losses.base import BaseLoss
-        from core.losses.focal_loss import FocalLoss
-        from core.losses.bce_loss import BCEWithLogitsLossWrapper
-        from core.losses.registry import get_registry as get_loss_registry
-        logger.info("✓ Loss functions imported")
-    except Exception as e:
-        logger.error(f"✗ Failed to import losses: {e}")
-        return False
-    
-    try:
-        from core.augmentation import get_augmentation_pipeline
-        logger.info("✓ Augmentation pipeline imported")
-    except Exception as e:
-        logger.error(f"✗ Failed to import augmentation: {e}")
-        return False
-    
-    try:
-        from core.data import SeverstalFullImageDataset, StratifiedSplitter, create_dataloaders
-        logger.info("✓ Data components imported")
-    except Exception as e:
-        logger.error(f"✗ Failed to import data components: {e}")
-        return False
-    
-    try:
-        from core.training import Trainer, EarlyStoppingCallback, compute_metrics
-        logger.info("✓ Training components imported")
-    except Exception as e:
-        logger.error(f"✗ Failed to import training components: {e}")
-        return False
-    
-    return True
+    else:
+        print("\n✓ All packages installed successfully")
+        return True
 
 
-def test_model_instantiation():
-    """Test that model can be instantiated."""
-    logger.info("\nTesting model instantiation...")
+def check_cuda():
+    """Check CUDA availability."""
+    print("\n" + "="*60)
+    print("Checking CUDA...")
+    print("="*60)
     
     try:
         import torch
+        
+        if torch.cuda.is_available():
+            print(f"✓ CUDA is available")
+            print(f"  Device: {torch.cuda.get_device_name(0)}")
+            print(f"  CUDA Version: {torch.version.cuda}")
+            print(f"  GPU Memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.2f}GB")
+            return True
+        else:
+            print("⚠️  CUDA not available - will use CPU (slower)")
+            return True
+    except Exception as e:
+        print(f"✗ Error checking CUDA: {e}")
+        return False
+
+
+def check_model_registry():
+    """Check that model registry works."""
+    print("\n" + "="*60)
+    print("Checking Model Registry...")
+    print("="*60)
+    
+    try:
         from core.models.registry import get_registry
         
         registry = get_registry()
-        model = registry.get("convnext_tiny_cbam", num_classes=5, pretrained=False)
+        models = registry.list_models()
         
-        logger.info(f"✓ Model instantiated: {type(model).__name__}")
+        print(f"✓ Model registry loaded")
+        print(f"  Available models: {', '.join(models.keys())}")
         
-        # Test forward pass
-        x = torch.randn(1, 3, 256, 1600)
-        out = model(x)
-        logger.info(f"✓ Forward pass successful: input {x.shape} -> output {out.shape}")
+        # Try to instantiate a model
+        model = registry.get("convnext_tiny_cbam", num_classes=6, pretrained=False)
+        print(f"✓ Successfully instantiated ConvNext-Tiny-CBAM")
         
         return True
     except Exception as e:
-        logger.error(f"✗ Model instantiation failed: {e}")
+        print(f"✗ Error with model registry: {e}")
         return False
 
 
-def test_loss_instantiation():
-    """Test that loss functions can be instantiated."""
-    logger.info("\nTesting loss function instantiation...")
+def check_loss_registry():
+    """Check that loss registry works."""
+    print("\n" + "="*60)
+    print("Checking Loss Registry...")
+    print("="*60)
     
     try:
-        import torch
         from core.losses.registry import get_registry
         
         registry = get_registry()
+        losses = registry.list_losses()
         
-        # Test focal loss
-        loss_fn = registry.get("focal_loss", num_classes=5, alpha="dynamic", gamma=2.0)
-        logger.info(f"✓ Focal loss instantiated: {loss_fn.get_name()}")
+        print(f"✓ Loss registry loaded")
+        print(f"  Available losses: {', '.join(losses.keys())}")
         
-        # Test BCE loss
-        loss_fn = registry.get("bce_with_logits", num_classes=5)
-        logger.info(f"✓ BCE loss instantiated: {loss_fn.get_name()}")
+        # Try to instantiate categorical cross-entropy
+        loss_fn = registry.get("categorical_crossentropy", num_classes=6)
+        print(f"✓ Successfully instantiated Categorical Cross-Entropy")
         
         return True
     except Exception as e:
-        logger.error(f"✗ Loss instantiation failed: {e}")
+        print(f"✗ Error with loss registry: {e}")
         return False
 
 
-def test_augmentation_pipeline():
-    """Test augmentation pipeline."""
-    logger.info("\nTesting augmentation pipeline...")
+def check_config():
+    """Check that configuration files exist and are valid."""
+    print("\n" + "="*60)
+    print("Checking Configuration Files...")
+    print("="*60)
     
     try:
-        from PIL import Image
-        from core.augmentation import get_augmentation_pipeline
+        from hydra import compose, initialize_config_dir
+        from omegaconf import OmegaConf
         
-        # Create dummy image
-        dummy_img = Image.new("RGB", (1600, 256), color="white")
+        config_dir = Path(__file__).parent.parent / "config"
         
-        # Get augmentation pipeline
-        transform = get_augmentation_pipeline(
-            image_size=(256, 1600),
-            preset="standard"
-        )
+        if not config_dir.exists():
+            print(f"✗ Config directory not found: {config_dir}")
+            return False
         
-        # Apply transform
-        transformed = transform(dummy_img)
-        logger.info(f"✓ Augmentation pipeline working: output shape {transformed.shape}")
+        with initialize_config_dir(version_base=None, config_dir=str(config_dir)):
+            cfg = compose(config_name="train_config")
+        
+        print(f"✓ Configuration loaded successfully")
+        print(f"  Model: {cfg.model.name}")
+        print(f"  Loss: {cfg.loss.type}")
+        print(f"  Num classes: {cfg.data.num_classes}")
+        print(f"  Batch size: {cfg.data.batch_size}")
         
         return True
     except Exception as e:
-        logger.error(f"✗ Augmentation pipeline failed: {e}")
+        print(f"✗ Error loading configuration: {e}")
         return False
 
 
-def test_stratified_splitting():
-    """Test stratified splitting."""
-    logger.info("\nTesting stratified splitting...")
+def check_kaggle_credentials():
+    """Check if Kaggle credentials are set up."""
+    print("\n" + "="*60)
+    print("Checking Kaggle Credentials...")
+    print("="*60)
     
-    try:
-        import numpy as np
-        from core.data import StratifiedSplitter
-        
-        # Create synthetic data with 5 classes (no_defect + 4 defects)
-        np.random.seed(42)
-        labels = np.random.rand(100, 5) > np.array([0.5, 0.3, 0.7, 0.2, 0.85])
-        
-        splitter = StratifiedSplitter(random_state=42)
-        train_idx, val_idx, test_idx = splitter.split(
-            labels,
-            split_ratios=(0.7, 0.15, 0.15)
-        )
-        
-        logger.info(f"✓ Stratified splitting working:")
-        logger.info(f"  Train: {len(train_idx)} samples")
-        logger.info(f"  Val: {len(val_idx)} samples")
-        logger.info(f"  Test: {len(test_idx)} samples")
-        
-        return True
-    except Exception as e:
-        logger.error(f"✗ Stratified splitting failed: {e}")
-        return False
-
-
-def test_registries():
-    """Test model and loss registries."""
-    logger.info("\nTesting registries...")
+    import os
     
-    try:
-        from core.models.registry import get_registry as get_model_registry
-        from core.losses.registry import get_registry as get_loss_registry
-        
-        model_registry = get_model_registry()
-        loss_registry = get_loss_registry()
-        
-        models = model_registry.list_models()
-        losses = loss_registry.list_losses()
-        
-        logger.info(f"✓ Model registry has {len(models)} models:")
-        for name, desc in models.items():
-            logger.info(f"    - {name}: {desc}")
-        
-        logger.info(f"✓ Loss registry has {len(losses)} losses:")
-        for name, desc in losses.items():
-            logger.info(f"    - {name}: {desc}")
-        
+    kaggle_config = Path.home() / ".kaggle" / "kaggle.json"
+    
+    if kaggle_config.exists():
+        print(f"✓ Kaggle credentials found at {kaggle_config}")
         return True
-    except Exception as e:
-        logger.error(f"✗ Registry test failed: {e}")
+    elif "KAGGLE_USERNAME" in os.environ and "KAGGLE_KEY" in os.environ:
+        print("✓ Kaggle credentials found in environment variables")
+        return True
+    else:
+        print("⚠️  Kaggle credentials not found")
+        print("  To download datasets, set up credentials:")
+        print("  1. Go to https://www.kaggle.com/settings")
+        print("  2. Create new API token")
+        print("  3. Place kaggle.json in ~/.kaggle/")
+        print("  Or set KAGGLE_USERNAME and KAGGLE_KEY environment variables")
         return False
 
 
 def main():
-    """Run all tests."""
-    logger.info("="*70)
-    logger.info("SYSTEM VALIDATION TESTS")
-    logger.info("="*70)
+    """Run all validation checks."""
+    print("\n" + "="*60)
+    print("NEU SURFACE DEFECT CLASSIFICATION - SYSTEM VALIDATION")
+    print("="*60)
     
-    tests = [
-        ("Imports", test_imports),
-        ("Model Instantiation", test_model_instantiation),
-        ("Loss Functions", test_loss_instantiation),
-        ("Augmentation Pipeline", test_augmentation_pipeline),
-        ("Stratified Splitting", test_stratified_splitting),
-        ("Registries", test_registries),
+    checks = [
+        ("Imports", check_imports),
+        ("CUDA", check_cuda),
+        ("Model Registry", check_model_registry),
+        ("Loss Registry", check_loss_registry),
+        ("Configuration", check_config),
+        ("Kaggle Credentials", check_kaggle_credentials),
     ]
     
-    results = []
-    for test_name, test_func in tests:
+    results = {}
+    for name, check_fn in checks:
         try:
-            result = test_func()
-            results.append((test_name, result))
+            results[name] = check_fn()
         except Exception as e:
-            logger.error(f"✗ {test_name} test crashed: {e}")
-            results.append((test_name, False))
+            print(f"\n✗ Unexpected error in {name}: {e}")
+            results[name] = False
     
-    logger.info("\n" + "="*70)
-    logger.info("TEST SUMMARY")
-    logger.info("="*70)
+    # Summary
+    print("\n" + "="*60)
+    print("VALIDATION SUMMARY")
+    print("="*60)
     
-    passed = sum(1 for _, result in results if result)
-    total = len(results)
+    all_passed = all(results.values())
     
-    for test_name, result in results:
-        status = "✓ PASS" if result else "✗ FAIL"
-        logger.info(f"{status}: {test_name}")
+    for name, passed in results.items():
+        status = "✓ PASS" if passed else "✗ FAIL"
+        print(f"{status:8} {name}")
     
-    logger.info(f"\nTotal: {passed}/{total} tests passed")
+    print("="*60)
     
-    if passed == total:
-        logger.info("\n✓ ALL TESTS PASSED - System is ready for training!")
+    if all_passed:
+        print("\n✓ System validation passed! Ready to train.")
+        print("\nRun: python code/train_neu.py")
         return 0
     else:
-        logger.error("\n✗ Some tests failed - please fix issues before training")
+        print("\n⚠️  Some checks failed. Please fix the issues above.")
         return 1
 
 

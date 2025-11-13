@@ -119,7 +119,9 @@ class ConvNextTinyCBAM(nn.Module):
             x: Input tensor of shape (B, 3, H, W)
         
         Returns:
-            Logits tensor of shape (B, num_classes) for multi-label classification
+            Logits tensor of shape (B, num_classes)
+            For multi-label: use with BCEWithLogitsLoss
+            For single-label: use with CrossEntropyLoss (no softmax needed, loss applies it)
         """
         # Features
         x = self.features(x)
@@ -130,7 +132,7 @@ class ConvNextTinyCBAM(nn.Module):
         # Flatten
         x = torch.flatten(x, 1)
         
-        # Classification head
+        # Classification head (returns raw logits)
         x = self.classifier(x)
         
         return x

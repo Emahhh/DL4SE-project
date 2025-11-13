@@ -1,8 +1,5 @@
 """
-Main trainer class for coordinating the training pipeline.
-
-This module orchestrates model training, validation, testing, checkpointing,
-logging, and experiment tracking.
+Simplified trainer for categorical (single-label) classification.
 """
 
 import torch
@@ -18,23 +15,15 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, Tuple, Optional, List
 
-from .metrics import compute_metrics, get_predictions_from_logits, find_optimal_thresholds, log_per_class_metrics
+from .categorical_metrics import compute_categorical_metrics, get_predictions_from_logits, log_per_class_metrics
 from .callbacks import EarlyStoppingCallback
 
 logger = logging.getLogger(__name__)
 
 
-class Trainer:
+class CategoricalTrainer:
     """
-    Trainer class for managing the complete training pipeline.
-    
-    Responsibilities:
-    - Load data and model
-    - Execute training loop
-    - Validate on validation set
-    - Evaluate on test set
-    - Track experiments and metrics
-    - Save checkpoints and results
+    Trainer for categorical (single-label) classification.
     
     Args:
         model: The neural network model
@@ -42,11 +31,12 @@ class Trainer:
         train_loader: Training DataLoader
         val_loader: Validation DataLoader
         test_loader: Test DataLoader
-        optimizer: Optimizer (e.g., Adam, SGD)
+        optimizer: Optimizer
         scheduler: Learning rate scheduler
         device: torch device
         experiment_dir: Directory to save experiment results
         class_names: Names of classes for logging
+        config: Optional configuration dict
     """
     
     def __init__(
@@ -71,8 +61,8 @@ class Trainer:
         self.optimizer = optimizer
         self.scheduler = scheduler
         self.device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.class_names = class_names or [f"class_{i}" for i in range(4)]
-        self.config = config  # Store config for later saving
+        self.class_names = class_names or [f"class_{i}" for i in range(6)]
+        self.config = config
         
         # Setup experiment directory
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -90,7 +80,6 @@ class Trainer:
         # Training state
         self.best_val_metric = float('-inf')
         self.best_epoch = 0
-        self.optimal_thresholds = None  # Learned per-class thresholds
         self.train_history = {
             "epoch": [],
             "train_loss": [],
@@ -113,8 +102,7 @@ class Trainer:
         num_epochs: int = 50,
         early_stopping_patience: int = 15,
         warmup_epochs: int = 5,
-        log_interval: int = 10,
-        threshold: float = 0.5
+        log_interval: int = 10
     ) -> Dict[str, Any]:
         """
         Main training loop.
@@ -124,10 +112,9 @@ class Trainer:
             early_stopping_patience: Patience for early stopping
             warmup_epochs: Linear warmup epochs
             log_interval: Log metrics every N batches
-            threshold: Classification threshold for evaluation
         
         Returns:
-            Dictionary with training results and metadata
+            Dictionary with training results
         """
         
         logger.info(f"Starting training for {num_epochs} epochs...")
@@ -163,15 +150,10 @@ class Trainer:
             logger.info(f"{'='*60}")
             
             # Training phase
-            train_loss = self._train_epoch(
-                epoch=epoch,
-                log_interval=log_interval
-            )
+            train_loss = self._train_epoch(epoch=epoch, log_interval=log_interval)
             
             # Validation phase
-            val_loss, val_metrics = self._validate_epoch(
-                threshold=threshold
-            )
+            val_loss, val_metrics = self._validate_epoch()
             
             # Record history
             self.train_history["epoch"].append(epoch + 1)
@@ -179,7 +161,6 @@ class Trainer:
             self.train_history["val_loss"].append(val_loss)
             
             self.metrics_history["epoch"].append(epoch + 1)
-            self.metrics_history["train_metrics"].append(None)  # Computed on test data
             self.metrics_history["val_metrics"].append(val_metrics)
             
             # Log metrics
@@ -204,33 +185,18 @@ class Trainer:
         logger.info("Training completed!")
         logger.info("="*60)
         
-        # Learn optimal thresholds on validation set before testing
-        logger.info("\n" + "="*60)
-        logger.info("Learning optimal per-class thresholds on validation set...")
-        logger.info("="*60)
-        _, _ = self._validate_epoch(threshold=threshold, learn_thresholds=True)
-        
-        # Test phase (will use learned thresholds)
-        test_metrics = self._test(threshold=threshold)
+        # Test phase
+        test_metrics = self._test()
         self.metrics_history["test_metrics"] = [test_metrics]
         
-        # Save results (including learned thresholds)
+        # Save results
         results = self._compile_results(early_stopping.best_epoch)
         self._save_results(results)
         
         return results
     
     def _train_epoch(self, epoch: int, log_interval: int = 10) -> float:
-        """
-        Single training epoch.
-        
-        Args:
-            epoch: Current epoch number
-            log_interval: Log every N batches
-        
-        Returns:
-            Average training loss
-        """
+        """Single training epoch."""
         self.model.train()
         total_loss = 0.0
         num_batches = 0
@@ -256,8 +222,7 @@ class Trainer:
             if (batch_idx + 1) % log_interval == 0:
                 avg_loss = total_loss / num_batches
                 logger.debug(
-                    f"Batch {batch_idx + 1}/{len(self.train_loader)}: "
-                    f"Loss = {avg_loss:.4f}"
+                    f"Batch {batch_idx + 1}/{len(self.train_loader)}: Loss = {avg_loss:.4f}"
                 )
         
         avg_loss = total_loss / num_batches
@@ -265,21 +230,8 @@ class Trainer:
         
         return avg_loss
     
-    def _validate_epoch(
-        self,
-        threshold: float = 0.5,
-        learn_thresholds: bool = False
-    ) -> Tuple[float, Dict[str, float]]:
-        """
-        Validation epoch.
-        
-        Args:
-            threshold: Default classification threshold
-            learn_thresholds: Whether to learn optimal per-class thresholds
-        
-        Returns:
-            Tuple of (average_loss, metrics_dict)
-        """
+    def _validate_epoch(self) -> Tuple[float, Dict[str, float]]:
+        """Validation epoch."""
         self.model.eval()
         total_loss = 0.0
         num_batches = 0
@@ -300,40 +252,27 @@ class Trainer:
                 total_loss += loss.item()
                 num_batches += 1
                 
-                # Store logits and targets
+                # Store predictions and targets
                 all_logits.append(outputs.detach().cpu().numpy())
                 all_targets.append(targets.detach().cpu().numpy())
         
         # Concatenate all
         all_logits = np.vstack(all_logits)
-        all_targets = np.vstack(all_targets)
+        all_targets = np.concatenate(all_targets)
         
-        # Learn optimal thresholds if requested
-        if learn_thresholds:
-            logger.info("\nLearning optimal per-class thresholds on validation set:")
-            self.optimal_thresholds = find_optimal_thresholds(
-                all_logits,
-                all_targets,
-                self.class_names
-            )
-        
-        # Get predictions using learned thresholds if available
-        probabilities = 1 / (1 + np.exp(-all_logits))  # Sigmoid
-        metrics = compute_metrics(
-            probabilities,
+        # Compute metrics
+        metrics = compute_categorical_metrics(
+            all_logits,
             all_targets,
-            threshold=threshold,
-            class_names=self.class_names,
-            per_class_thresholds=self.optimal_thresholds
+            class_names=self.class_names
         )
         
         avg_loss = total_loss / num_batches
         
         logger.info(f"Val Loss: {avg_loss:.4f}")
         logger.info(
-            f"Val F1 (macro): {metrics['f1_macro']:.4f}, "
-            f"Precision (macro): {metrics['precision_macro']:.4f}, "
-            f"Recall (macro): {metrics['recall_macro']:.4f}"
+            f"Val Accuracy: {metrics['accuracy']:.4f}, "
+            f"F1 (macro): {metrics['f1_macro']:.4f}"
         )
         
         # Log detailed per-class metrics
@@ -341,20 +280,10 @@ class Trainer:
         
         return avg_loss, metrics
     
-    def _test(self, threshold: float = 0.5) -> Dict[str, float]:
-        """
-        Test phase.
-        
-        Args:
-            threshold: Default classification threshold (uses learned thresholds if available)
-        
-        Returns:
-            Test metrics dictionary
-        """
+    def _test(self) -> Dict[str, float]:
+        """Test phase."""
         logger.info("\n" + "="*60)
         logger.info("Testing on test set...")
-        if self.optimal_thresholds:
-            logger.info("Using learned per-class thresholds")
         logger.info("="*60)
         
         self.model.eval()
@@ -370,30 +299,24 @@ class Trainer:
                 # Forward pass
                 outputs = self.model(images)
                 
-                # Store logits
+                # Store predictions
                 all_logits.append(outputs.detach().cpu().numpy())
                 all_targets.append(targets.detach().cpu().numpy())
         
         # Concatenate all
         all_logits = np.vstack(all_logits)
-        all_targets = np.vstack(all_targets)
+        all_targets = np.concatenate(all_targets)
         
-        # Convert to probabilities
-        probabilities = 1 / (1 + np.exp(-all_logits))
-        
-        # Compute metrics with learned thresholds
-        metrics = compute_metrics(
-            probabilities,
+        # Compute metrics
+        metrics = compute_categorical_metrics(
+            all_logits,
             all_targets,
-            threshold=threshold,
-            class_names=self.class_names,
-            per_class_thresholds=self.optimal_thresholds
+            class_names=self.class_names
         )
         
         logger.info(
-            f"Test F1 (macro): {metrics['f1_macro']:.4f}, "
-            f"Precision (macro): {metrics['precision_macro']:.4f}, "
-            f"Recall (macro): {metrics['recall_macro']:.4f}"
+            f"Test Accuracy: {metrics['accuracy']:.4f}, "
+            f"F1 (macro): {metrics['f1_macro']:.4f}"
         )
         
         # Log detailed per-class metrics
@@ -410,10 +333,11 @@ class Trainer:
     ) -> None:
         """Log epoch metrics."""
         logger.info(
-            f"\nEpoch {epoch} Summary:"
-            f" Train Loss: {train_loss:.4f},"
-            f" Val Loss: {val_loss:.4f},"
-            f" F1 (macro): {val_metrics['f1_macro']:.4f}"
+            f"\nEpoch {epoch} Summary: "
+            f"Train Loss: {train_loss:.4f}, "
+            f"Val Loss: {val_loss:.4f}, "
+            f"Val Accuracy: {val_metrics['accuracy']:.4f}, "
+            f"F1 (macro): {val_metrics['f1_macro']:.4f}"
         )
     
     def _compile_results(self, best_epoch: int) -> Dict[str, Any]:
@@ -426,8 +350,7 @@ class Trainer:
             "loss": self.loss_fn.get_name(),
             "loss_params": self.loss_fn.get_params(),
             "best_epoch": best_epoch,
-            "optimal_thresholds": self.optimal_thresholds,  # Save learned thresholds
-            "config": self.config,  # Save full training configuration
+            "config": self.config,
             "training_history": self.train_history,
             "metrics_history": self.metrics_history,
             "device": str(self.device),
@@ -449,17 +372,22 @@ class Trainer:
         """Save experiment results to JSON."""
         results_file = self.experiment_dir / "results.json"
         
-        # Make results JSON serializable
-        serializable_results = {
-            k: v for k, v in results.items()
-            if not isinstance(v, (dict, list)) or k not in ["training_history", "metrics_history"]
-        }
-        serializable_results["training_history"] = results["training_history"]
-        serializable_results["metrics_history"] = {
-            k: (v if not isinstance(v, list) or not v or not isinstance(v[0], np.ndarray)
-                else [v_item.tolist() if isinstance(v_item, np.ndarray) else v_item for v_item in v])
-            for k, v in results["metrics_history"].items()
-        }
+        # Convert numpy types to Python types for JSON serialization
+        def convert_to_serializable(obj):
+            if isinstance(obj, np.integer):
+                return int(obj)
+            elif isinstance(obj, np.floating):
+                return float(obj)
+            elif isinstance(obj, np.ndarray):
+                return obj.tolist()
+            elif isinstance(obj, dict):
+                return {k: convert_to_serializable(v) for k, v in obj.items()}
+            elif isinstance(obj, list):
+                return [convert_to_serializable(item) for item in obj]
+            else:
+                return obj
+        
+        serializable_results = convert_to_serializable(results)
         
         with open(results_file, 'w') as f:
             json.dump(serializable_results, f, indent=2)
@@ -473,4 +401,4 @@ class Trainer:
 
 
 if __name__ == "__main__":
-    print("Trainer module ready for use")
+    print("CategoricalTrainer module ready for use")
