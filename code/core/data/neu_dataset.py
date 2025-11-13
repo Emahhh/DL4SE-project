@@ -20,7 +20,7 @@ class NEUDataset(Dataset):
     Dataset for NEU Surface Defect Database with single-label classification.
     
     NEU dataset structure:
-    - 6 defect classes: crazing, inclusion, patches, pitted_surface, rolled_in_scale, scratches
+    - 6 defect classes: crazing, inclusion, patches, pitted_surface, rolled-in_scale, scratches
     - 300 grayscale images per class (200x200 pixels)
     - Total: 1800 images
     - Typical split: 240 train + 60 validation per class

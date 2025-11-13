@@ -48,25 +48,33 @@ def check_imports():
 
 
 def check_cuda():
-    """Check CUDA availability."""
+    """Check GPU availability (CUDA, MPS, or CPU)."""
     print("\n" + "="*60)
-    print("Checking CUDA...")
+    print("Checking GPU Availability...")
     print("="*60)
     
     try:
         import torch
         
         if torch.cuda.is_available():
-            print(f"✓ CUDA is available")
+            print(f"✓ NVIDIA CUDA GPU is available")
             print(f"  Device: {torch.cuda.get_device_name(0)}")
             print(f"  CUDA Version: {torch.version.cuda}")
             print(f"  GPU Memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.2f}GB")
             return True
+        elif torch.backends.mps.is_available():
+            print(f"✓ Apple Silicon GPU (MPS) is available")
+            print(f"  Metal Performance Shaders backend enabled")
+            print(f"  Recommended for M1/M2/M3 Macs")
+            return True
         else:
-            print("⚠️  CUDA not available - will use CPU (slower)")
+            print("⚠️  No GPU available - will use CPU (slower)")
+            print("  For best performance:")
+            print("    - Mac: Ensure PyTorch with MPS support (torch >= 1.12)")
+            print("    - NVIDIA: Install CUDA and GPU-enabled PyTorch")
             return True
     except Exception as e:
-        print(f"✗ Error checking CUDA: {e}")
+        print(f"✗ Error checking GPU: {e}")
         return False
 
 

@@ -18,28 +18,32 @@ model:
 loss:
   type: "categorical_crossentropy"  # Single-label classification
   reduction: "mean"
+  label_smoothing: 0.1  # Regularization to prevent overfitting
 
 # Data configuration
 data:
   dataset_id: "kaustubhdikshit/neu-surface-defect-database"
   img_dir: "data/neu/images"
-  batch_size: 16
-  num_workers: 4
-  pin_memory: true
+  batch_size: 16  # Optimized for GPU (increase to 32 or 64 for high-end GPUs)
+  num_workers: 4  # Parallel data loading (set to 0 on Windows, 4-8 on Mac/Linux)
+  pin_memory: true  # Faster GPU transfer (set to true for any GPU: CUDA or MPS)
   image_size: [200, 200]  # NEU standard size
   num_classes: 6
-  class_names: ["crazing", "inclusion", "patches", "pitted_surface", "rolled_in_scale", "scratches"]
+  class_names: ["crazing", "inclusion", "patches", "pitted_surface", "rolled-in_scale", "scratches"]
   
   # Split strategy: "directory" for pre-split dataset or "stratified" for custom split
   split_strategy: "directory"  # NEU dataset comes pre-split
 
-# Augmentation configuration - simplified for NEU
+# Augmentation configuration - strengthened to prevent overfitting
 augmentation:
   horizontal_flip: 0.5
-  vertical_flip: 0.3
-  rotation_degrees: 10
-  brightness: 0.15
-  contrast: 0.15
+  vertical_flip: 0.5
+  rotation_degrees: 20
+  brightness: 0.3
+  contrast: 0.3
+  gaussian_blur:
+    kernel_size: 3
+    sigma: [0.1, 2.0]
 
 # Training configuration
 training:

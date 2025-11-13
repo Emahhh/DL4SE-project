@@ -2,12 +2,12 @@
 Training module containing trainer, callbacks, and metrics.
 """
 
-from .trainer import Trainer
+from .categorical_trainer import CategoricalTrainer
 from .callbacks import EarlyStoppingCallback
-from .metrics import compute_metrics
+from .categorical_metrics import compute_categorical_metrics
 
 __all__ = [
-    "Trainer",
+    "CategoricalTrainer",
     "EarlyStoppingCallback",
-    "compute_metrics",
+    "compute_categorical_metrics",
 ]

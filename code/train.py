@@ -47,14 +47,20 @@ def set_seed(seed: int) -> None:
 
 
 def setup_device() -> torch.device:
-    """Setup compute device."""
+    """Setup compute device with automatic detection (MPS for M1/M2/M3, CUDA for NVIDIA, CPU fallback)."""
     if torch.cuda.is_available():
         device = torch.device("cuda")
-        logger.info(f"Using GPU: {torch.cuda.get_device_name(0)}")
+        logger.info(f"Using NVIDIA GPU: {torch.cuda.get_device_name(0)}")
         logger.info(f"GPU Memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.2f}GB")
+        logger.info(f"CUDA Version: {torch.version.cuda}")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+        logger.info("Using Apple Silicon GPU (MPS)")
+        logger.info("Metal Performance Shaders backend enabled")
     else:
         device = torch.device("cpu")
-        logger.info("Using CPU")
+        logger.info("Using CPU (no GPU acceleration available)")
+        logger.warning("Training will be slower on CPU. Consider using a machine with GPU.")
     
     return device
 
@@ -264,7 +270,8 @@ def build_loss(cfg: DictConfig) -> torch.nn.Module:
     # Build loss parameters
     loss_params = {
         "num_classes": cfg.data.num_classes,
-        "reduction": cfg.loss.reduction
+        "reduction": cfg.loss.reduction,
+        "label_smoothing": cfg.loss.get("label_smoothing", 0.0)
     }
     
     loss_fn = loss_registry.get(cfg.loss.type, **loss_params)

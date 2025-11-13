@@ -77,6 +77,17 @@ class CategoricalTrainer:
         # Move model to device
         self.model.to(self.device)
         
+        # Enable optimizations for different backends
+        if self.device.type == 'cuda':
+            # NVIDIA GPU optimizations
+            torch.backends.cudnn.benchmark = True  # Auto-tune convolution algorithms
+            torch.backends.cudnn.deterministic = False  # Allow non-deterministic for speed
+            logger.info("Enabled CUDA optimizations (cuDNN benchmark)")
+        elif self.device.type == 'mps':
+            # Apple Silicon optimizations
+            logger.info("Using MPS backend for Apple Silicon GPU")
+            # MPS is automatically optimized, no additional flags needed
+        
         # Training state
         self.best_val_metric = float('-inf')
         self.best_epoch = 0
@@ -202,11 +213,12 @@ class CategoricalTrainer:
         num_batches = 0
         
         for batch_idx, (images, targets) in enumerate(self.train_loader):
-            images = images.to(self.device)
-            targets = targets.to(self.device)
+            # Move to device with non_blocking for faster transfer
+            images = images.to(self.device, non_blocking=True)
+            targets = targets.to(self.device, non_blocking=True)
             
             # Forward pass
-            self.optimizer.zero_grad()
+            self.optimizer.zero_grad(set_to_none=True)  # More efficient than zero_grad()
             outputs = self.model(images)
             loss = self.loss_fn(outputs, targets)
             
@@ -241,8 +253,9 @@ class CategoricalTrainer:
         
         with torch.no_grad():
             for images, targets in self.val_loader:
-                images = images.to(self.device)
-                targets = targets.to(self.device)
+                # Move to device with non_blocking for faster transfer
+                images = images.to(self.device, non_blocking=True)
+                targets = targets.to(self.device, non_blocking=True)
                 
                 # Forward pass
                 outputs = self.model(images)
@@ -293,8 +306,9 @@ class CategoricalTrainer:
         
         with torch.no_grad():
             for images, targets in self.test_loader:
-                images = images.to(self.device)
-                targets = targets.to(self.device)
+                # Move to device with non_blocking for faster transfer
+                images = images.to(self.device, non_blocking=True)
+                targets = targets.to(self.device, non_blocking=True)
                 
                 # Forward pass
                 outputs = self.model(images)

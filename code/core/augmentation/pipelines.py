@@ -154,6 +154,9 @@ class AugmentationPipeline:
                 if isinstance(aug_config, dict):
                     kernel_size = aug_config.get("kernel_size", 3)
                     sigma = aug_config.get("sigma", (0.1, 2.0))
+                    # Convert list to tuple if needed (YAML config)
+                    if isinstance(sigma, list):
+                        sigma = tuple(sigma)
                 else:
                     kernel_size = 3
                     sigma = (0.1, 2.0)
@@ -161,7 +164,7 @@ class AugmentationPipeline:
                 self.transform_list.append(
                     transforms.GaussianBlur(kernel_size=kernel_size, sigma=sigma)
                 )
-                logger.debug(f"Added: GaussianBlur(kernel_size={kernel_size})")
+                logger.debug(f"Added: GaussianBlur(kernel_size={kernel_size}, sigma={sigma})")
         
         # Always add: Convert to tensor and normalize
         self.transform_list.extend([

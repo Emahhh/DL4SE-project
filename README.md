@@ -109,9 +109,55 @@ The balanced nature of the NEU dataset (300 samples per class) makes it ideal fo
 
 - Python 3.8+
 - PyTorch 2.0+
-- CUDA-capable GPU (4GB+ VRAM recommended)
+- **GPU Support**: 
+  - **Apple Silicon (M1/M2/M3)**: MPS backend (automatic, torch >= 1.12)
+  - **NVIDIA GPU**: CUDA-capable GPU (4GB+ VRAM recommended)
+  - **CPU**: Fallback (slower training)
 - Kaggle API credentials (for dataset download)
 - See `requirements.txt` for full list
+
+## ⚡ GPU Performance Optimization
+
+### Automatic GPU Detection
+The code automatically detects and uses the best available hardware:
+1. **NVIDIA CUDA** (if available) - Best for high-end GPUs
+2. **Apple MPS** (Metal Performance Shaders) - Optimized for M1/M2/M3 Macs
+3. **CPU** (fallback) - Works but slower
+
+### Performance Tips
+
+**For Apple Silicon (M1/M2/M3):**
+```bash
+# Ensure PyTorch with MPS support
+pip install torch torchvision --extra-index-url https://download.pytorch.org/whl/cpu
+
+# Recommended batch size
+python code/train.py data.batch_size=32 data.num_workers=4
+```
+
+**For NVIDIA GPU:**
+```bash
+# Install CUDA-enabled PyTorch
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+
+# Larger batch size for high-end GPUs
+python code/train.py data.batch_size=64 data.num_workers=8
+```
+
+**For CPU (no GPU):**
+```bash
+# Reduce batch size to avoid memory issues
+python code/train.py data.batch_size=8 data.num_workers=0
+```
+
+### Optimizations Included
+- ✅ Automatic device selection (MPS/CUDA/CPU)
+- ✅ cuDNN benchmark mode for NVIDIA GPUs
+- ✅ Non-blocking GPU transfers
+- ✅ Persistent workers for faster data loading
+- ✅ Prefetching for pipeline efficiency
+- ✅ Optimized gradient clearing (`set_to_none=True`)
+- ✅ Pin memory for faster GPU transfers
 
 ## 🙏 Acknowledgments
 
