@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, Tuple, Optional, List
+from time import perf_counter
 
 from .categorical_metrics import compute_categorical_metrics, get_predictions_from_logits, log_per_class_metrics
 from .callbacks import EarlyStoppingCallback
@@ -160,6 +161,8 @@ class CategoricalTrainer:
             logger.info(f"Epoch {epoch + 1}/{num_epochs}")
             logger.info(f"{'='*60}")
             
+            epoch_start = perf_counter()
+            
             # Training phase
             train_loss = self._train_epoch(epoch=epoch, log_interval=log_interval)
             
@@ -171,11 +174,20 @@ class CategoricalTrainer:
             self.train_history["train_loss"].append(train_loss)
             self.train_history["val_loss"].append(val_loss)
             
+            # Compute previous F1 before appending current epoch's metrics
+            prev_val_f1 = (
+                self.metrics_history["val_metrics"][-1]["f1_macro"]
+                if self.metrics_history["val_metrics"] else None
+            )
             self.metrics_history["epoch"].append(epoch + 1)
             self.metrics_history["val_metrics"].append(val_metrics)
             
-            # Log metrics
-            self._log_epoch_metrics(epoch + 1, train_loss, val_loss, val_metrics)
+            # Log metrics with improvement and time
+            epoch_time = perf_counter() - epoch_start
+            self._log_epoch_metrics(
+                epoch + 1, train_loss, val_loss, val_metrics,
+                prev_val_f1=prev_val_f1, epoch_time_s=epoch_time
+            )
             
             # Early stopping
             should_stop = early_stopping(
@@ -343,15 +355,21 @@ class CategoricalTrainer:
         epoch: int,
         train_loss: float,
         val_loss: float,
-        val_metrics: Dict[str, float]
+        val_metrics: Dict[str, float],
+        prev_val_f1: Optional[float] = None,
+        epoch_time_s: Optional[float] = None,
     ) -> None:
         """Log epoch metrics."""
+        delta_f1 = None if prev_val_f1 is None else (val_metrics["f1_macro"] - prev_val_f1)
+        delta_str = "" if delta_f1 is None else f", ΔF1: {delta_f1:+.4f}"
+        time_str = "" if epoch_time_s is None else f", Time: {epoch_time_s:.2f}s"
         logger.info(
             f"\nEpoch {epoch} Summary: "
             f"Train Loss: {train_loss:.4f}, "
             f"Val Loss: {val_loss:.4f}, "
             f"Val Accuracy: {val_metrics['accuracy']:.4f}, "
             f"F1 (macro): {val_metrics['f1_macro']:.4f}"
+            f"{delta_str}{time_str}"
         )
     
     def _compile_results(self, best_epoch: int) -> Dict[str, Any]:
@@ -374,8 +392,11 @@ class CategoricalTrainer:
             ),
         }
         
-        if self.metrics_history["val_metrics"]:
-            results["best_val_metrics"] = self.metrics_history["val_metrics"][-1]
+        # Get metrics from the best epoch (not the last epoch)
+        if self.metrics_history["val_metrics"] and best_epoch > 0:
+            best_epoch_idx = best_epoch - 1  # Convert to 0-indexed
+            if best_epoch_idx < len(self.metrics_history["val_metrics"]):
+                results["best_val_metrics"] = self.metrics_history["val_metrics"][best_epoch_idx]
         
         if self.metrics_history["test_metrics"]:
             results["test_metrics"] = self.metrics_history["test_metrics"][0]
